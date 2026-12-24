@@ -9,7 +9,7 @@ $upcoming = $query->fetchAll();
 $query = db()->prepare('SELECT COUNT(*) FROM match_requests WHERE to_team_id = ? AND status = \'pending\'');
 $query->execute([$teamId]);
 $pendingRequests = (int) $query->fetchColumn();
-$query = db()->prepare('SELECT COUNT(*) FROM venue_bookings WHERE team_id = ? AND status IN (\'pending\', \'confirmed\') AND starts_at >= NOW()');
+$query = db()->prepare('SELECT COUNT(*) FROM venue_bookings WHERE team_id = ? AND (status = \'confirmed\' OR (status = \'pending\' AND created_at >= DATE_SUB(NOW(), INTERVAL ' . BOOKING_HOLD_MINUTES . ' MINUTE))) AND starts_at >= NOW()');
 $query->execute([$teamId]);
 $upcomingBookings = (int) $query->fetchColumn();
 $query = db()->prepare('SELECT COUNT(*) FROM teams WHERE id <> ?');

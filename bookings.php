@@ -19,6 +19,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo = db();
         $pdo->beginTransaction();
         try {
+            $teamQuery = $pdo->prepare('SELECT id FROM teams WHERE id = ? FOR UPDATE');
+            $teamQuery->execute([$teamId]);
+            if (!$teamQuery->fetchColumn()) {
+                $pdo->rollBack();
+                flash('error', 'Your team could not be found.');
+                redirect('venues.php');
+            }
             $venueQuery = $pdo->prepare('SELECT hourly_rate FROM venues WHERE id = ? AND is_active = 1 FOR UPDATE');
             $venueQuery->execute([$venueId]);
             $venue = $venueQuery->fetch();
@@ -27,17 +34,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('error', 'That ground is no longer available.');
                 redirect('venues.php');
             }
-            $overlap = $pdo->prepare('SELECT id FROM venue_bookings WHERE venue_id = ? AND status IN (\'pending\', \'confirmed\') AND starts_at < ? AND ends_at > ? LIMIT 1');
-            $overlap->execute([$venueId, $end->format('Y-m-d H:i:s'), $start->format('Y-m-d H:i:s')]);
-            if ($overlap->fetchColumn()) {
+            $startsAt = $start->format('Y-m-d H:i:s');
+            $endsAt = $end->format('Y-m-d H:i:s');
+            if (!venue_booking_slot_available($pdo, $venueId, $startsAt, $endsAt, null, true)
+                || !team_booking_slot_available($pdo, $teamId, $startsAt, $endsAt, null, true)) {
                 $pdo->rollBack();
-                flash('error', 'That time overlaps another request. Choose a different slot.');
+                flash('error', 'That time overlaps an active booking or reservation. Choose a different slot.');
                 redirect('venues.php');
             }
             $insert = $pdo->prepare('INSERT INTO venue_bookings (team_id, venue_id, starts_at, ends_at, total_price) VALUES (?, ?, ?, ?, ?)');
-            $insert->execute([$teamId, $venueId, $start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'), number_format((float) $venue['hourly_rate'] * $duration, 2, '.', '')]);
+            $insert->execute([$teamId, $venueId, $startsAt, $endsAt, number_format((float) $venue['hourly_rate'] * $duration, 2, '.', '')]);
             $pdo->commit();
-            flash('success', 'Ground time requested. The venue can confirm your booking.');
+            flash('success', 'Ground time held for 10 minutes while the venue confirms your booking.');
         } catch (Throwable $error) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -70,7 +78,7 @@ require __DIR__ . '/includes/header.php';
 <section class="page-heading"><div><span class="eyebrow">Ground time for your team</span><h1>Your <em>bookings.</em></h1><p>Track requested and confirmed time slots.</p></div><a class="button button-dark" href="venues.php">Browse grounds <span aria-hidden="true">↗</span></a></section>
 <?php if (!$bookings): ?><div class="empty-state roomy"><span class="empty-icon">◷</span><h2>No bookings yet</h2><p>Pick a local ground and request a time for your team.</p><a class="button button-dark" href="venues.php">Find a ground</a></div><?php else: ?>
 <section class="table-wrap"><table class="data-table"><thead><tr><th>Ground</th><th>Date &amp; time</th><th>Duration</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>
-<?php foreach ($bookings as $booking): ?><tr><td><strong><?= e($booking['venue_name']) ?></strong><small><?= e($booking['area']) ?></small></td><td><?= e(date('D, M j · g:i A', strtotime($booking['starts_at']))) ?></td><td><?= e(date('g:i A', strtotime($booking['starts_at']))) ?>–<?= e(date('g:i A', strtotime($booking['ends_at']))) ?></td><td>Rs <?= e(number_format((float) $booking['total_price'])) ?></td><td><span class="status-pill status-<?= e($booking['status']) ?>"><?= e(status_label($booking['status'])) ?></span></td><td><?php if (in_array($booking['status'], ['pending', 'confirmed'], true) && strtotime($booking['starts_at']) > time()): ?><form method="post" action="bookings.php" data-confirm="Cancel this ground booking?"><?= csrf_field() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="booking_id" value="<?= (int) $booking['id'] ?>"><button class="text-button danger-text" type="submit">Cancel</button></form><?php endif; ?></td></tr><?php endforeach; ?>
+<?php foreach ($bookings as $booking): $displayStatus = $booking['status']; if ($displayStatus === 'pending' && strtotime($booking['created_at']) < time() - BOOKING_HOLD_MINUTES * 60) { $displayStatus = 'expired'; } ?><tr><td><strong><?= e($booking['venue_name']) ?></strong><small><?= e($booking['area']) ?></small></td><td><?= e(date('D, M j · g:i A', strtotime($booking['starts_at']))) ?></td><td><?= e(date('g:i A', strtotime($booking['starts_at']))) ?>–<?= e(date('g:i A', strtotime($booking['ends_at']))) ?></td><td>Rs <?= e(number_format((float) $booking['total_price'])) ?></td><td><span class="status-pill status-<?= e($displayStatus === 'expired' ? 'cancelled' : $displayStatus) ?>"><?= e(status_label($displayStatus)) ?></span></td><td><?php if (in_array($booking['status'], ['pending', 'confirmed'], true) && strtotime($booking['starts_at']) > time()): ?><form method="post" action="bookings.php" data-confirm="Cancel this ground booking?"><?= csrf_field() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="booking_id" value="<?= (int) $booking['id'] ?>"><button class="text-button danger-text" type="submit">Cancel</button></form><?php endif; ?></td></tr><?php endforeach; ?>
 </tbody></table></section>
 <?php endif; ?>
 <?php require __DIR__ . '/includes/footer.php'; ?>

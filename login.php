@@ -1,7 +1,8 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
-if (current_user()) {
-    redirect('dashboard.php');
+$user = current_user();
+if ($user) {
+    redirect(user_home_page($user));
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {

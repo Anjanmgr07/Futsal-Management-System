@@ -41,7 +41,7 @@ The app uses one captain-owned account per team; do not share the captain's pass
 - `dashboard.php`: upcoming fixtures, requests, and booking overview
 - `teams.php`: discover teams and send match requests
 - `matches.php`: accept or decline requests and view the fixture schedule
-- `venues.php`: browse grounds and request time slots
+- `venues.php`: browse grounds, check live slot availability, and request time slots held for 10 minutes pending confirmation
 - `bookings.php`: review and cancel your bookings
 - `team.php`: edit team details and upload a verification document
 - `player.php`: create a player profile, find teams, and request to join a side

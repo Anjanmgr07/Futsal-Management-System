@@ -48,9 +48,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $bookingId = filter_var($_POST['booking_id'] ?? null, FILTER_VALIDATE_INT);
         $status = (string) ($_POST['status'] ?? '');
         if ($bookingId && in_array($status, ['confirmed', 'cancelled'], true)) {
-            $update = db()->prepare('UPDATE venue_bookings SET status = ? WHERE id = ? AND status = \'pending\'');
-            $update->execute([$status, $bookingId]);
-            flash($update->rowCount() ? 'success' : 'error', $update->rowCount() ? 'Booking status updated.' : 'That booking is no longer pending.');
+            $pdo = db();
+            $pdo->beginTransaction();
+            try {
+                $bookingQuery = $pdo->prepare('SELECT team_id, venue_id FROM venue_bookings WHERE id = ?');
+                $bookingQuery->execute([$bookingId]);
+                $booking = $bookingQuery->fetch();
+                if ($booking) {
+                    $teamLock = $pdo->prepare('SELECT id FROM teams WHERE id = ? FOR UPDATE');
+                    $teamLock->execute([$booking['team_id']]);
+                    $venueLock = $pdo->prepare('SELECT id FROM venues WHERE id = ? FOR UPDATE');
+                    $venueLock->execute([$booking['venue_id']]);
+                    $bookingQuery = $pdo->prepare('SELECT * FROM venue_bookings WHERE id = ? FOR UPDATE');
+                    $bookingQuery->execute([$bookingId]);
+                    $booking = $bookingQuery->fetch();
+                }
+
+                $message = 'That booking is no longer pending.';
+                $success = false;
+                if ($booking && $booking['status'] === 'pending' && $status === 'cancelled') {
+                    $update = $pdo->prepare('UPDATE venue_bookings SET status = \'cancelled\' WHERE id = ?');
+                    $update->execute([$bookingId]);
+                    $message = 'Booking status updated.';
+                    $success = true;
+                } elseif ($booking && $booking['status'] === 'pending' && $status === 'confirmed') {
+                    if (strtotime($booking['created_at']) < time() - BOOKING_HOLD_MINUTES * 60) {
+                        $message = 'That booking hold has expired. The team must request the slot again.';
+                    } elseif (strtotime($booking['starts_at']) <= time()) {
+                        $message = 'That booking time has already started.';
+                    } elseif (!venue_booking_slot_available($pdo, (int) $booking['venue_id'], $booking['starts_at'], $booking['ends_at'], $bookingId, true)
+                        || !team_booking_slot_available($pdo, (int) $booking['team_id'], $booking['starts_at'], $booking['ends_at'], $bookingId, true)) {
+                        $message = 'That time now overlaps another booking. The request cannot be confirmed.';
+                    } else {
+                        $update = $pdo->prepare('UPDATE venue_bookings SET status = \'confirmed\' WHERE id = ? AND status = \'pending\' AND created_at >= DATE_SUB(NOW(), INTERVAL ' . BOOKING_HOLD_MINUTES . ' MINUTE)');
+                        $update->execute([$bookingId]);
+                        $success = $update->rowCount() === 1;
+                        $message = $success ? 'Booking status updated.' : 'That booking hold has expired. The team must request the slot again.';
+                    }
+                }
+                $pdo->commit();
+                flash($success ? 'success' : 'error', $message);
+            } catch (Throwable $error) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $error;
+            }
         }
         redirect('admin.php#bookings');
     }
@@ -76,6 +119,6 @@ require __DIR__ . '/includes/header.php';
 <div class="admin-venue-list"><?php foreach ($venues as $venue): ?><article class="admin-venue-row"><div><strong><?= e($venue['name']) ?></strong><small><?= e($venue['area']) ?> · Rs <?= e(number_format((float) $venue['hourly_rate'])) ?>/hr</small></div><span class="status-pill status-<?= $venue['is_active'] ? 'confirmed' : 'cancelled' ?>"><?= $venue['is_active'] ? 'Listed' : 'Hidden' ?></span><form method="post" action="admin.php#venues"><?= csrf_field() ?><input type="hidden" name="action" value="toggle_venue"><input type="hidden" name="venue_id" value="<?= (int) $venue['id'] ?>"><input type="hidden" name="is_active" value="<?= $venue['is_active'] ? 0 : 1 ?>"><button class="text-button" type="submit"><?= $venue['is_active'] ? 'Hide' : 'List' ?></button></form></article><?php endforeach; ?></div></div></section>
 <section class="admin-section" id="bookings"><div class="section-heading"><div><span class="eyebrow">Ground requests</span><h2>Venue bookings</h2></div></div>
 <div class="table-wrap"><table class="data-table"><thead><tr><th>Team</th><th>Ground</th><th>Time</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody>
-<?php foreach ($bookings as $booking): ?><tr><td><strong><?= e($booking['team_name']) ?></strong></td><td><?= e($booking['venue_name']) ?><small><?= e($booking['area']) ?></small></td><td><?= e(date('D, M j · g:i A', strtotime($booking['starts_at']))) ?><small>until <?= e(date('g:i A', strtotime($booking['ends_at']))) ?></small></td><td>Rs <?= e(number_format((float) $booking['total_price'])) ?></td><td><span class="status-pill status-<?= e($booking['status']) ?>"><?= e(status_label($booking['status'])) ?></span></td><td><?php if ($booking['status'] === 'pending'): ?><form class="inline-form" method="post" action="admin.php#bookings"><?= csrf_field() ?><input type="hidden" name="action" value="booking_status"><input type="hidden" name="booking_id" value="<?= (int) $booking['id'] ?>"><button class="button button-small button-dark" name="status" value="confirmed" type="submit">Confirm</button><button class="text-button danger-text" name="status" value="cancelled" type="submit">Decline</button></form><?php endif; ?></td></tr><?php endforeach; ?>
+<?php foreach ($bookings as $booking): $displayStatus = $booking['status']; if ($displayStatus === 'pending' && strtotime($booking['created_at']) < time() - BOOKING_HOLD_MINUTES * 60) { $displayStatus = 'expired'; } ?><tr><td><strong><?= e($booking['team_name']) ?></strong></td><td><?= e($booking['venue_name']) ?><small><?= e($booking['area']) ?></small></td><td><?= e(date('D, M j · g:i A', strtotime($booking['starts_at']))) ?><small>until <?= e(date('g:i A', strtotime($booking['ends_at']))) ?></small></td><td>Rs <?= e(number_format((float) $booking['total_price'])) ?></td><td><span class="status-pill status-<?= e($displayStatus === 'expired' ? 'cancelled' : $displayStatus) ?>"><?= e(status_label($displayStatus)) ?></span></td><td><?php if ($booking['status'] === 'pending' && $displayStatus !== 'expired'): ?><form class="inline-form" method="post" action="admin.php#bookings"><?= csrf_field() ?><input type="hidden" name="action" value="booking_status"><input type="hidden" name="booking_id" value="<?= (int) $booking['id'] ?>"><button class="button button-small button-dark" name="status" value="confirmed" type="submit">Confirm</button><button class="text-button danger-text" name="status" value="cancelled" type="submit">Decline</button></form><?php endif; ?></td></tr><?php endforeach; ?>
 </tbody></table></div></section>
 <?php require __DIR__ . '/includes/footer.php'; ?>

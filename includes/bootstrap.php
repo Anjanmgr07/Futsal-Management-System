@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Kathmandu');
 
+const BOOKING_HOLD_MINUTES = 10;
+
 $configPath = dirname(__DIR__) . '/config.php';
 if (!is_file($configPath)) {
     http_response_code(500);
@@ -64,9 +66,21 @@ function require_auth(): array
     return $user;
 }
 
+function user_home_page(array $user): string
+{
+    return match ($user['role']) {
+        'admin' => 'admin.php',
+        'player' => 'player.php',
+        default => 'dashboard.php',
+    };
+}
+
 function require_team(): array
 {
     $user = require_auth();
+    if ($user['role'] !== 'team') {
+        redirect(user_home_page($user));
+    }
     if (!$user['team_id']) {
         http_response_code(403);
         exit('A team account is required for this page.');
@@ -131,6 +145,42 @@ function redirect(string $page): never
 function status_label(string $status): string
 {
     return ucfirst(str_replace('_', ' ', $status));
+}
+
+function venue_booking_slot_available(PDO $pdo, int $venueId, string $startsAt, string $endsAt, ?int $excludeBookingId = null, bool $forUpdate = false): bool
+{
+    $sql = 'SELECT id FROM venue_bookings
+        WHERE venue_id = ?
+          AND (status = \'confirmed\' OR (status = \'pending\' AND created_at >= DATE_SUB(NOW(), INTERVAL ' . BOOKING_HOLD_MINUTES . ' MINUTE)))
+          AND starts_at < ?
+          AND ends_at > ?';
+    $params = [$venueId, $endsAt, $startsAt];
+    if ($excludeBookingId !== null) {
+        $sql .= ' AND id <> ?';
+        $params[] = $excludeBookingId;
+    }
+    $sql .= $forUpdate ? ' LIMIT 1 FOR UPDATE' : ' LIMIT 1';
+    $query = $pdo->prepare($sql);
+    $query->execute($params);
+    return !$query->fetchColumn();
+}
+
+function team_booking_slot_available(PDO $pdo, int $teamId, string $startsAt, string $endsAt, ?int $excludeBookingId = null, bool $forUpdate = false): bool
+{
+    $sql = 'SELECT id FROM venue_bookings
+        WHERE team_id = ?
+          AND (status = \'confirmed\' OR (status = \'pending\' AND created_at >= DATE_SUB(NOW(), INTERVAL ' . BOOKING_HOLD_MINUTES . ' MINUTE)))
+          AND starts_at < ?
+          AND ends_at > ?';
+    $params = [$teamId, $endsAt, $startsAt];
+    if ($excludeBookingId !== null) {
+        $sql .= ' AND id <> ?';
+        $params[] = $excludeBookingId;
+    }
+    $sql .= $forUpdate ? ' LIMIT 1 FOR UPDATE' : ' LIMIT 1';
+    $query = $pdo->prepare($sql);
+    $query->execute($params);
+    return !$query->fetchColumn();
 }
 
 function save_verification_upload(array $upload): ?string
