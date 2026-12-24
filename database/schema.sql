@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
+INSERT IGNORE INTO users (name, email, password_hash, role) VALUES
+('Khelmandu Administrator', 'admin@khelmandu.local', '$2y$10$.mMMcB.neG7Mdd5aG5hp6.nGSCpApwXsU0x6t2SOJkQuiBEwBfcSu', 'admin');
+
 CREATE TABLE IF NOT EXISTS player_profiles (
     user_id BIGINT UNSIGNED PRIMARY KEY,
     home_city VARCHAR(100) NOT NULL,

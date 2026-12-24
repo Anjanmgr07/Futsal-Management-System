@@ -26,11 +26,12 @@ PHP and MySQL must be installed and running. XAMPP is one convenient option; thi
 	C:\xampp\php\php.exe -S localhost:8000
 	```
 
-4. Open `http://localhost:8000` and create a team or player account. To grant administrator access, run this SQL in phpMyAdmin or the MySQL command line, then sign out and back in:
+4. Open `http://localhost:8000` and create a team or player account. The schema seeds a local administrator account:
 
-	```sql
-	UPDATE users SET role = 'admin' WHERE email = 'your-admin-email@example.com';
-	```
+	- Email: `admin@khelmandu.local`
+	- Password: `KhelmanduAdmin2026!`
+
+	Sign in at `http://localhost:8000/login.php` to open the admin dashboard. This default account is for local development only; change its password or remove the seed account before deploying publicly. Re-importing the schema does not overwrite an existing account with this email.
 
 Ensure PHP has `pdo_mysql`, `fileinfo`, and sessions enabled. Identity documents are stored in the sibling `khelmandu-private/verification` directory, outside the web root; the PHP process must be allowed to create and write to it.
 
